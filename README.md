@@ -112,6 +112,9 @@ all_events = list(iter_events(raw_dir, start_ms=0))
 assert [e.seq for e in events] == [e.seq for e in all_events]
 ```
 
+`count_lines_bytes()` includes complete blank lines in open part files, but not an
+unterminated tail. Event readers still skip blank lines.
+
 ## Storage layout and lifecycle
 
 ```text
@@ -122,6 +125,7 @@ assert [e.seq for e in events] == [e.seq for e in all_events]
     flushed.json         # {"seq": ..., "t": ...} durable flush horizon for TailReader
   raw/
     .sealer.lock         # exclusive flock held by the single active seal_pending() pass
+    .crash_gaps.json     # seq ranges kept past a crashed flush (RawWriter(unflushed="keep") only)
     .YYYY-MM-DD.publication.lock  # serializes final publication with the creation of hour files
     .YYYY-MM-DD.finalized # durable fence against creating new files for that day
     {stream}/{key}/{YYYY-MM-DD}/
@@ -172,6 +176,9 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   - `rawseal cat`: `--day` is a shorthand for `[day, next_day)` and cannot be combined with `--start` or `--end`. Open `.jsonl.part` files are read only up to the flush marker in `--state-dir` (default `<store>/state`), so lines a running writer has not confirmed are left out. `--include-unflushed` reads them too, which suits an archive no writer is using. With no usable marker, `cat` warns and reads open files in full.
   - `rawseal tail`: `--max-events` caps events returned per `poll()` call; `--limit` caps total emitted events across polls; `--poll-interval` must be finite and `> 0`.
   - `rawseal seal`: `--owner-group` requires `--owner-user`; `--max-files` must be `>= 0`; `--window-log` must be from 10 to 27.
+    `--level` accepts -131072 through 22, including negative fast levels and 0 for the
+    zstd default. Out-of-range values are rejected before compression so the archive
+    metadata cannot record a level that zstd silently clamped.
   - `rawseal manifest`: `--stream` is only allowed with `--dry-run` (persistent daily manifests must cover all streams in the store).
   - `rawseal verify`: use `--raw-dir` for a custom raw directory. The JSON result separates
     `checksums_ok` from `complete` and lists uncovered paths in `coverage_problems`. Use
@@ -200,6 +207,13 @@ Run `rawseal --help` or `rawseal <command> --help` for full flag details.
   establishes the durable boundary. A write or sync failure makes that writer instance unusable,
   and `close()` then raises `ValueError` after releasing its locks, because the events buffered
   since the last good flush were lost. On macOS, syncs use `F_FULLFSYNC`.
+- **After a crash**: a writer killed in the middle of a flush can leave some lines on disk that
+  no flush confirmed, for example a later line of one key without an earlier line of another
+  key. By default the next `RawWriter` cuts every such line, so the archive holds exactly what
+  `state/flushed.json` confirmed and daily manifests stay gap-free. Pass `unflushed="keep"` to
+  keep them instead: the writer records the range in `raw/.crash_gaps.json`, and manifests list
+  holes inside it as `crash_skips` rather than `missing_seq`, so the day still counts as
+  complete. Nothing is cut or recorded when `flushed.json` is missing or unusable.
 - **Explicit timestamps**: `append(..., t=...)` refuses a `t` more than one hour ahead of the
   clock, because receive time never goes back and one bad timestamp would hold every later event
   at it. Pass `max_future_ms=` to `RawWriter` to change the limit, or `None` to turn it off.
