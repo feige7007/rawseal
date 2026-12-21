@@ -147,6 +147,21 @@ def test_continuity_uses_the_newest_earlier_manifest(tmp_path: Path) -> None:
     assert not manifest["completeness"]["complete"]
 
 
+def test_empty_day_manifest_does_not_hide_next_day_gap(tmp_path: Path) -> None:
+    """An empty-day manifest (last_seq=null) must not weaken continuity checks."""
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    # A quiet day still gets a manifest, with no last_seq.
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    # DAY3 loses its first hour; the jump from DAY1's seq is a real gap.
+    record(tmp_path, DAY3)
+    manifest = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
+    assert manifest["prev"]["day"] == DAY2
+    assert manifest["completeness"]["missing_seq"]
+    assert not manifest["completeness"]["complete"]
+
+
 def test_downtime_is_reported_across_days(tmp_path: Path) -> None:
     raw, manifests = tmp_path / "raw", tmp_path / "manifests"
     record(tmp_path, DAY1)
