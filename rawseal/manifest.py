@@ -309,16 +309,30 @@ def build_manifest(
             if not isinstance(pman, dict):
                 problems.append(f"{prev[0]}: previous manifest JSON must be an object")
             else:
-                # Continue from the newest earlier manifest, even when days lie between
-                # them (a day with no data has no manifest).
-                totals = pman.get("totals")
-                if isinstance(totals, dict):
+                # Continue from the newest earlier manifest that actually has a
+                # sequence. An empty day writes a manifest with last_seq=null;
+                # stopping there would hide events lost before this day's first
+                # surviving event. Walk back further until a real last_seq is
+                # found. The `prev` chain link still points at the adjacent day.
+                earlier = [pman]
+                for d in reversed(manifest_days(manifest_dir)):
+                    if d >= prev[0]:
+                        continue
+                    earlier_manifest = load_manifest(manifest_dir, d)
+                    if earlier_manifest is not None:
+                        earlier.append(earlier_manifest)
+                for candidate in earlier:
+                    totals = candidate.get("totals")
+                    if not isinstance(totals, dict):
+                        continue
                     ps = totals.get("last_seq")
                     pt = totals.get("last_t")
                     if isinstance(ps, int) and not isinstance(ps, bool):
                         prev_seq = ps
                     if isinstance(pt, int) and not isinstance(pt, bool):
                         prev_t = pt
+                    if prev_seq is not None:
+                        break
 
     # Days between the previous manifest and this one that hold archive files but have no
     # manifest of their own. Publishing this day would leave them outside the chain for good.
