@@ -17,7 +17,7 @@ from rawseal.paths import RawFileId
 from rawseal.sealer import SealError, seal_file
 from rawseal.timeutil import DAY_MS, HOUR_MS, day_start_ms
 
-DAY1, DAY2, DAY3 = "2026-01-15", "2026-01-16", "2026-01-17"
+DAY1, DAY2, DAY3, DAY4 = "2026-01-15", "2026-01-16", "2026-01-17", "2026-01-18"
 
 
 def record(root: Path, day: str, *, restart: bool = False, count: int = 2) -> None:
@@ -160,6 +160,33 @@ def test_empty_day_manifest_does_not_hide_next_day_gap(tmp_path: Path) -> None:
     assert manifest["prev"]["day"] == DAY2
     assert manifest["completeness"]["missing_seq"]
     assert not manifest["completeness"]["complete"]
+
+
+def test_several_empty_days_in_a_row_still_report_the_gap(tmp_path: Path) -> None:
+    """Multiple consecutive empty-day manifests must not hide a later gap."""
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    record(tmp_path, DAY1)
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    build_manifest(raw, manifests, DAY3, after(DAY3))
+    # DAY4 loses its first hour; continuity must still trace back to DAY1's seq.
+    record(tmp_path, DAY4)
+    manifest = build_manifest(raw, manifests, DAY4, after(DAY4), write=False)
+    assert manifest["prev"]["day"] == DAY3
+    assert manifest["completeness"]["missing_seq"]
+    assert not manifest["completeness"]["complete"]
+
+
+def test_store_whose_first_manifests_are_all_empty_has_no_false_gap(tmp_path: Path) -> None:
+    """A store that starts with empty days must not report a gap on its first data."""
+    raw, manifests = tmp_path / "raw", tmp_path / "manifests"
+    build_manifest(raw, manifests, DAY1, after(DAY1))
+    build_manifest(raw, manifests, DAY2, after(DAY2))
+    record(tmp_path, DAY3)
+    manifest = build_manifest(raw, manifests, DAY3, after(DAY3), write=False)
+    assert manifest["prev"]["day"] == DAY2
+    assert not manifest["completeness"]["missing_seq"]
+    assert manifest["completeness"]["complete"]
 
 
 def test_downtime_is_reported_across_days(tmp_path: Path) -> None:
