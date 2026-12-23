@@ -314,25 +314,31 @@ def build_manifest(
                 # stopping there would hide events lost before this day's first
                 # surviving event. Walk back further until a real last_seq is
                 # found. The `prev` chain link still points at the adjacent day.
-                earlier = [pman]
-                for d in reversed(manifest_days(manifest_dir)):
-                    if d >= prev[0]:
-                        continue
-                    earlier_manifest = load_manifest(manifest_dir, d)
-                    if earlier_manifest is not None:
-                        earlier.append(earlier_manifest)
-                for candidate in earlier:
+                # Load older manifests lazily, only while no sequence has been
+                # found. Filling a list up front opened every older manifest on
+                # every build, even when the previous day already had a last_seq.
+                older_days = [d for d in reversed(manifest_days(manifest_dir)) if d < prev[0]]
+                candidate = pman
+                next_older = 0
+                while candidate is not None:
                     totals = candidate.get("totals")
-                    if not isinstance(totals, dict):
-                        continue
-                    ps = totals.get("last_seq")
-                    pt = totals.get("last_t")
-                    if isinstance(ps, int) and not isinstance(ps, bool):
-                        prev_seq = ps
-                    if isinstance(pt, int) and not isinstance(pt, bool):
-                        prev_t = pt
-                    if prev_seq is not None:
-                        break
+                    if isinstance(totals, dict):
+                        ps = totals.get("last_seq")
+                        pt = totals.get("last_t")
+                        if isinstance(ps, int) and not isinstance(ps, bool):
+                            prev_seq = ps
+                        if isinstance(pt, int) and not isinstance(pt, bool):
+                            prev_t = pt
+                        if prev_seq is not None:
+                            break
+                    candidate = None
+                    while next_older < len(older_days):
+                        d = older_days[next_older]
+                        next_older += 1
+                        m = load_manifest(manifest_dir, d)
+                        if m is not None:
+                            candidate = m
+                            break
 
     # Days between the previous manifest and this one that hold archive files but have no
     # manifest of their own. Publishing this day would leave them outside the chain for good.
